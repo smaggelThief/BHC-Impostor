@@ -1,0 +1,90 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-display: 'Bebas Neue', 'Impact', system-ui, sans-serif;
+  --font-body: 'DM Sans', system-ui, sans-serif;
+  --color-circus-ink: #0b0220;
+  --color-circus-panel: #120734;
+  --color-circus-red: #ff2d55;
+  --color-circus-blue: #2d7bff;
+  --color-circus-yellow: #ffe600;
+  --color-circus-magenta: #ff3cfc;
+  --color-circus-cyan: #00f5ff;
+}
+
+@keyframes modifier-neon-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow:
+      0 0 12px rgba(255, 60, 252, 0.65),
+      0 0 28px rgba(0, 245, 255, 0.35);
+  }
+  50% {
+    opacity: 0.92;
+    box-shadow:
+      0 0 22px rgba(255, 230, 0, 0.55),
+      0 0 40px rgba(255, 45, 85, 0.45);
+  }
+}
+
+.modifier-neon-flash {
+  animation: modifier-neon-pulse 1.1s ease-in-out infinite;
+}
+
+/* Dominion of the Basilisk — Void theme (toggled via html.theme-void) */
+html.theme-void {
+  --color-circus-ink: #050505;
+  --color-circus-panel: #0a0f0a;
+  --color-circus-red: #8b0000;
+  --color-circus-blue: #1a3d2e;
+  --color-circus-yellow: #39ff14;
+  --color-circus-magenta: #ff0040;
+  --color-circus-cyan: #00ff88;
+}
+
+html.theme-void body {
+  background-color: #050505;
+}
+
+@keyframes basilisk-static {
+  0%,
+  100% {
+    opacity: 0.85;
+    filter: contrast(1.1) brightness(0.9);
+  }
+  33% {
+    opacity: 0.92;
+    filter: contrast(1.4) brightness(1.05);
+  }
+  66% {
+    opacity: 0.78;
+    filter: contrast(0.9) brightness(0.75);
+  }
+}
+
+.basilisk-static-void {
+  animation: basilisk-static 0.12s steps(3) infinite;
+  background: repeating-linear-gradient(
+    0deg,
+    #0a0a0a,
+    #0a0a0a 2px,
+    #151515 2px,
+    #151515 4px
+  );
+  min-height: 12rem;
+  border-radius: 1rem;
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply m-0 min-h-dvh bg-circus-ink text-white antialiased;
+    font-family: var(--font-body);
+  }
+  #root {
+    @apply min-h-dvh w-full max-w-md mx-auto px-4 py-6 flex flex-col;
+  }
+}
