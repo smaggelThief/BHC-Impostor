@@ -35,9 +35,6 @@ describe('Dominion of the Basilisk', () => {
     expect(session.flags.isBasiliskMode).toBe(true)
     expect(session.players).toHaveLength(8)
     expect(session.wordPack.niche).toBe('medium')
-    const oracle = session.players.find((p) => p.roleId === ROLE_IDS.BASILISK_ORACLE_SILENCE)
-    expect(oracle).toBeTruthy()
-    expect(oracle.modifier?.id).toBe('CURSE_BLINK')
     const boss = session.players.find((p) => p.roleId === ROLE_IDS.BASILISK_BOSS)
     expect(boss?.reveal?.info?.basiliskOmniscience?.length).toBe(8)
   })
@@ -176,13 +173,14 @@ describe('buildReveals / masking', () => {
     expect(fake.postGame.roleRevealNote).toContain('Fake Impostor')
   })
 
-  it('masks Fake Fake Impostor as HINT IMPOSTOR with Your Clue lines', () => {
+  it('masks Fake Fake Impostor as HINT IMPOSTOR with non-real clue lines', () => {
     const roles = [ROLE_IDS.FAKE_FAKE_IMPOSTOR, ROLE_IDS.CIVILIAN]
     const pack = prepareWordPack('easy', false, mulberry32(5))
     const players = buildReveals(roles, pack, mulberry32(6))
     const row = players.find((p) => p.roleId === ROLE_IDS.FAKE_FAKE_IMPOSTOR)
     expect(row.reveal.title).toBe('HINT IMPOSTOR')
     expect(row.reveal.info.wordRows[0].label).toBe('Your Clue')
+    expect(row.reveal.info.wordRows[0].value).not.toBe(pack.realPrimary)
     expect(row.reveal.blurb).toContain('Hint Impostor')
     expect(row.reveal.blurb).not.toMatch(/Meta|Actually real/i)
     expect(row.postGame.actualRoleTitle).toBe('Hint Impostor')
@@ -311,5 +309,177 @@ describe('createGameSession', () => {
       }
     }
     expect(sawModifier).toBe(true)
+  })
+})
+
+describe('createGameSession overrides', () => {
+  it('assigns linguistic modifier types by exact counts', () => {
+    const rng = mulberry32(123)
+    const session = createGameSession({
+      playerCount: 6,
+      crazinessLevel: 2,
+      hasTwoWords: true,
+      wordNiche: 'easy',
+      modifiersEnabled: false,
+      isBasiliskMode: false,
+      controlMode: 'overridden',
+      roleCounts: {
+        [ROLE_IDS.CIVILIAN]: 6,
+      },
+      modifierCounts: {
+        LETTER_LOCK: 2,
+        SYLLABLE_COUNT: 1,
+        AFFIX_RULE: 1,
+        STRICT_WORD_COUNT: 0,
+      },
+      rng,
+    })
+
+    const counts = {
+      LETTER_LOCK: 0,
+      SYLLABLE_COUNT: 0,
+      AFFIX_RULE: 0,
+      STRICT_WORD_COUNT: 0,
+    }
+
+    for (const p of session.players) {
+      const id = p.modifier?.id
+      if (id && counts[id] != null) counts[id]++
+    }
+
+    expect(counts.LETTER_LOCK).toBe(2)
+    expect(counts.SYLLABLE_COUNT).toBe(1)
+    expect(counts.AFFIX_RULE).toBe(1)
+    expect(counts.STRICT_WORD_COUNT).toBe(0)
+    expect(
+      session.players.filter((p) => p.modifier != null).map((p) => p.modifier.id).length,
+    ).toBe(4)
+  })
+
+  it('autofills remaining role slots with civilians when any role is selected', () => {
+    const rng = mulberry32(321)
+    const session = createGameSession({
+      playerCount: 6,
+      crazinessLevel: 1,
+      hasTwoWords: false,
+      wordNiche: 'easy',
+      isBasiliskMode: false,
+      controlMode: 'overridden',
+      roleCounts: {
+        [ROLE_IDS.STRAIGHT_IMPOSTOR]: 2,
+      },
+      modifierCounts: {},
+      rng,
+    })
+
+    expect(session.players).toHaveLength(6)
+    expect(session.players.filter((p) => p.roleId === ROLE_IDS.STRAIGHT_IMPOSTOR)).toHaveLength(2)
+    expect(session.players.filter((p) => p.roleId === ROLE_IDS.CIVILIAN)).toHaveLength(4)
+  })
+
+  it('uses generated roles when override role counts are all zero', () => {
+    const rng = mulberry32(322)
+    const session = createGameSession({
+      playerCount: 6,
+      crazinessLevel: 3,
+      hasTwoWords: false,
+      wordNiche: 'easy',
+      isBasiliskMode: false,
+      controlMode: 'overridden',
+      roleCounts: {},
+      modifierCounts: {},
+      rng,
+    })
+
+    expect(session.players).toHaveLength(6)
+    // At level 3, generated tables should not be all civilians.
+    expect(session.players.some((p) => p.roleId !== ROLE_IDS.CIVILIAN)).toBe(true)
+  })
+
+  it('supports Basilisk roles inside a non-Basilisk override session', () => {
+    const rng = mulberry32(2468)
+    const session = createGameSession({
+      playerCount: 6,
+      crazinessLevel: 2,
+      hasTwoWords: false,
+      wordNiche: 'easy',
+      isBasiliskMode: false,
+      controlMode: 'overridden',
+      roleCounts: {
+        [ROLE_IDS.BASILISK_BOSS]: 1,
+        [ROLE_IDS.BASILISK_FRAGMENT]: 2,
+        [ROLE_IDS.CIVILIAN]: 3,
+      },
+      modifierCounts: {},
+      curseCounts: { CURSE_THIRD: 1 },
+      rng,
+    })
+
+    expect(session.players).toHaveLength(6)
+    const boss = session.players.find((p) => p.roleId === ROLE_IDS.BASILISK_BOSS)
+    expect(boss).toBeTruthy()
+    expect(boss?.reveal?.info?.basiliskOmniscience?.length).toBe(6)
+    const cursed = session.players.find((p) => p.modifier?.id === 'CURSE_THIRD')
+    expect(cursed).toBeTruthy()
+  })
+
+  it('allows zero-count curse override (no curses assigned)', () => {
+    const rng = mulberry32(999)
+    const session = createGameSession({
+      playerCount: 6,
+      crazinessLevel: 4,
+      hasTwoWords: false,
+      wordNiche: 'medium',
+      isBasiliskMode: true,
+      controlMode: 'overridden',
+      roleCounts: {
+        [ROLE_IDS.BASILISK_BOSS]: 1,
+        [ROLE_IDS.BASILISK_EXECUTIONER]: 1,
+        [ROLE_IDS.BASILISK_PARASITE]: 1,
+        [ROLE_IDS.BASILISK_FRAGMENT]: 2,
+      },
+      curseCounts: {
+        CURSE_THIRD: 0,
+        CURSE_ECHO: 0,
+        CURSE_STATIC: 0,
+        CURSE_FORBIDDEN_LETTER: 0,
+      },
+      rng,
+    })
+    expect(session.players).toHaveLength(6)
+    expect(session.players.filter((p) => p.modifier != null)).toHaveLength(0)
+  })
+
+  it('assigns Forbidden Letter curse with explicit letter in rule text', () => {
+    const rng = mulberry32(1111)
+    const session = createGameSession({
+      playerCount: 5,
+      crazinessLevel: 2,
+      hasTwoWords: false,
+      wordNiche: 'easy',
+      isBasiliskMode: false,
+      controlMode: 'overridden',
+      roleCounts: {
+        [ROLE_IDS.BASILISK_FRAGMENT]: 2,
+        [ROLE_IDS.BASILISK_BOSS]: 1,
+        [ROLE_IDS.CIVILIAN]: 2,
+      },
+      modifierCounts: {},
+      curseCounts: {
+        CURSE_THIRD: 0,
+        CURSE_ECHO: 0,
+        CURSE_STATIC: 0,
+        CURSE_FORBIDDEN_LETTER: 2,
+      },
+      rng,
+    })
+
+    const cursed = session.players.filter((p) => p.modifier?.id === 'CURSE_FORBIDDEN_LETTER')
+    expect(cursed.length).toBe(2)
+    for (const p of cursed) {
+      expect(p.modifier.label).toMatch(/Forbidden Letter/i)
+      expect(p.modifier.rule).toMatch(/Forbidden Letter:\s*[A-Z]/)
+      expect(p.modifier.rule).toMatch(/contains/i)
+    }
   })
 })

@@ -36,6 +36,7 @@ function VotingBlock({ flags, crazinessLevel = 1 }) {
 export function SummaryScreen({ session, onShowReveal, onNewGame }) {
   const { flags, crazinessLevel = 1 } = session
   const basilisk = Boolean(flags?.isBasiliskMode)
+  const startAlert = session.startAlert
 
   return (
     <MotionDiv
@@ -55,7 +56,7 @@ export function SummaryScreen({ session, onShowReveal, onNewGame }) {
         </p>
       </header>
 
-      {basilisk && flags.cursesActive && (
+      {flags.cursesActive && (
         <MotionDiv
           initial={{ scale: 0.98, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
@@ -68,7 +69,7 @@ export function SummaryScreen({ session, onShowReveal, onNewGame }) {
         </MotionDiv>
       )}
 
-      {!basilisk && flags.modifiersActive && (
+      {!basilisk && flags.modifiersActive && !flags.cursesActive && (
         <MotionDiv
           initial={{ scale: 0.98, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
@@ -78,6 +79,29 @@ export function SummaryScreen({ session, onShowReveal, onNewGame }) {
             ⚠️ LINGUISTIC MODIFIERS ARE ACTIVE IN THE CIRCUS ⚠️
           </p>
           <p className="text-xs text-white/70 mt-1">Who has one? That stays secret.</p>
+        </MotionDiv>
+      )}
+
+      {startAlert?.firstPlayerIndex != null && startAlert?.direction && (
+        <MotionDiv
+          initial={{ scale: 0.98, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="rounded-3xl border-2 border-circus-yellow/45 bg-black/30 p-5 text-center shadow-[0_0_26px_rgba(255,230,0,0.18)]"
+        >
+          <p className="text-xs uppercase tracking-widest text-circus-yellow font-bold">
+            Who goes first?
+          </p>
+          <p className="font-[family-name:var(--font-display)] text-3xl text-circus-cyan mt-2 leading-tight">
+            {session.players[startAlert.firstPlayerIndex - 1]?.displayName ||
+              `Player ${startAlert.firstPlayerIndex}`}
+          </p>
+          <p className="text-white/75 text-sm mt-2 font-semibold">
+            Go{' '}
+            <span className="text-circus-magenta">
+              {startAlert.direction === 'counterclockwise' ? 'counter‑clockwise' : 'clockwise'}
+            </span>
+            .
+          </p>
         </MotionDiv>
       )}
 

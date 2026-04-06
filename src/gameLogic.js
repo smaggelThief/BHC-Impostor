@@ -38,7 +38,6 @@ export const ROLE_IDS = {
   BASILISK_HOLLOW: 'BASILISK_HOLLOW',
   BASILISK_PARASITE: 'BASILISK_PARASITE',
   BASILISK_FALSE_PROPHET: 'BASILISK_FALSE_PROPHET',
-  BASILISK_ORACLE_SILENCE: 'BASILISK_ORACLE_SILENCE',
   BASILISK_TRAITOR_CIVILIAN: 'BASILISK_TRAITOR_CIVILIAN',
   BASILISK_EXECUTIONER: 'BASILISK_EXECUTIONER',
   BASILISK_BOSS: 'BASILISK_BOSS',
@@ -471,6 +470,93 @@ export function createLinguisticModifier(rng = Math.random) {
   }
 }
 
+function createLinguisticModifierOfType(typeId, rng = Math.random) {
+  if (typeId === 'LETTER_LOCK') {
+    const letter = pickOne(LETTER_LOCK_POOL, rng)
+    return {
+      id: 'LETTER_LOCK',
+      label: 'Letter Lock',
+      rule: `Your clue must start with the letter ${letter}.`,
+    }
+  }
+
+  if (typeId === 'SYLLABLE_COUNT') {
+    const syllables = rng() < 0.5 ? 2 : 3
+    return {
+      id: 'SYLLABLE_COUNT',
+      label: 'Syllable Count',
+      rule: `Every word in your clue must be exactly ${syllables} syllables.`,
+    }
+  }
+
+  if (typeId === 'AFFIX_RULE') {
+    const usePrefix = rng() < 0.5
+    const affix = usePrefix ? pickOne(AFFIX_PREFIX_POOL, rng) : pickOne(AFFIX_SUFFIX_POOL, rng)
+    const kind = usePrefix ? 'prefix' : 'suffix'
+    return {
+      id: 'AFFIX_RULE',
+      label: 'Prefix/Suffix Requirement',
+      rule: `Every word in your clue must include the ${kind} “${affix}”.`,
+    }
+  }
+
+  if (typeId === 'STRICT_WORD_COUNT') {
+    return {
+      id: 'STRICT_WORD_COUNT',
+      label: 'Strict Word Count',
+      rule: 'Your clue must be exactly 3 words long. No more, no less.',
+    }
+  }
+
+  // Unknown type: fall back to a random modifier so we never crash.
+  return createLinguisticModifier(rng)
+}
+
+function assignLinguisticModifiersFromCounts(players, modifierCounts, rng = Math.random) {
+  const indices = players
+    .map((p, i) => (p.modifier == null ? i : -1))
+    .filter((i) => i >= 0)
+  shuffleInPlace(indices, rng)
+
+  const typesInOrder = ['LETTER_LOCK', 'SYLLABLE_COUNT', 'AFFIX_RULE', 'STRICT_WORD_COUNT']
+  let cursor = 0
+
+  for (const typeId of typesInOrder) {
+    const count = Math.max(0, Number(modifierCounts?.[typeId]) || 0)
+    for (let i = 0; i < count; i++) {
+      const playerIdx = indices[cursor]
+      if (playerIdx == null) return
+      players[playerIdx].modifier = createLinguisticModifierOfType(typeId, rng)
+      cursor++
+    }
+  }
+}
+
+function buildOverrideRoles(playerCount, roleCounts, crazinessLevel, hasTwoWords, rng = Math.random) {
+  const selected = []
+  for (const roleId of Object.keys(roleCounts ?? {})) {
+    const c = Number(roleCounts?.[roleId]) || 0
+    if (c > 0) {
+      for (let i = 0; i < c; i++) selected.push(roleId)
+    }
+  }
+  if (selected.length > playerCount) {
+    throw new Error('Role counters exceed player count.')
+  }
+  if (selected.length === playerCount) {
+    return shuffleInPlace(selected, rng)
+  }
+
+  // User rule: if no roles were selected at all, generate full table;
+  // otherwise autofill remaining seats with civilians only.
+  if (selected.length === 0) {
+    return assignRoles(playerCount, crazinessLevel, hasTwoWords, rng)
+  }
+
+  while (selected.length < playerCount) selected.push(ROLE_IDS.CIVILIAN)
+  return shuffleInPlace(selected, rng)
+}
+
 const JESTER_ROLE_IDS = new Set([
   ROLE_IDS.JESTER,
   ROLE_IDS.BLIND_JESTER,
@@ -878,7 +964,7 @@ function truthWordsForEyePlayer(q, ctx) {
       return w ? [w] : []
     }
     case ROLE_IDS.FAKE_FAKE_IMPOSTOR:
-      return ctx.two ? [ctx.realPrimary, ctx.realSecondary] : [ctx.realPrimary]
+      return ctx.secondClueWord ? [ctx.hintWord, ctx.secondClueWord] : [ctx.hintWord]
     case ROLE_IDS.HALF_IMPOSTOR:
       return ctx.halfByIndex.get(q.playerIndex) ?? []
     case ROLE_IDS.DETECTIVE: {
@@ -906,6 +992,7 @@ export function buildReveals(roles, wordPack, rng = Math.random) {
   const realSecondary = wordPack.realSecondary
   const fakes = [...wordPack.fakePool]
   const two = Boolean(realSecondary)
+  const basiliskInMix = roles.some((r) => isBasiliskRoleId(r))
 
   const civilianCopy = {
     title: ROLE_UI[ROLE_IDS.CIVILIAN].title,
@@ -917,18 +1004,21 @@ export function buildReveals(roles, wordPack, rng = Math.random) {
   const secondClueWord =
     two && realSecondary ? drawHintWord(realSecondary, hintNiche, rng, [realPrimary]) : null
 
-  /** @type {{ playerIndex: number, roleId: string, displayName: string|null, aspectTetherPlayerIndex?: number|null, modifier: object|null, reveal: object, postGame: object }[]} */
+  /** @type {{ playerIndex: number, roleId: string, displayName: string|null, aspectTetherPlayerIndex?: number|null, modifier: object|null, basiliskExecutionTargetIndex?: number|null, basiliskParasiteHostIndex?: number|null, reveal: object, postGame: object }[]} */
   const players = roles.map((roleId, i) => ({
     playerIndex: i + 1,
     roleId,
     displayName: null,
     aspectTetherPlayerIndex: null,
+    basiliskExecutionTargetIndex: null,
+    basiliskParasiteHostIndex: null,
     modifier: null,
     reveal: {
       title: ROLE_UI[roleId]?.title ?? roleId,
       blurb: ROLE_UI[roleId]?.blurb ?? '',
       lines: [],
       secretActions: [],
+      basiliskHollowVoid: false,
       /** Pass & Play: structured payloads (stage names resolved in UI via playerIndex). */
       info: {
         wordRows: [],
@@ -937,6 +1027,9 @@ export function buildReveals(roles, wordPack, rng = Math.random) {
         kingFakeWords: null,
         eyeMasterList: null,
         wildcardNote: null,
+        basiliskOmniscience: null,
+        basiliskExecutionTargetIndex: null,
+        basiliskParasiteHostIndex: null,
       },
     },
     postGame: {
@@ -946,6 +1039,33 @@ export function buildReveals(roles, wordPack, rng = Math.random) {
       roleRevealNote: null,
     },
   }))
+
+  // Basilisk-in-mix support: assign targets/hosts and track per-card echoes for Parasite/Boss.
+  const basiliskCardEcho = basiliskInMix ? new Map() : null
+  const falseProphetFake = basiliskInMix && fakes.length ? pickOne(fakes, rng) : null
+
+  if (basiliskInMix) {
+    for (const p of players) {
+      if (p.roleId === ROLE_IDS.BASILISK_EXECUTIONER) {
+        const cand = players.filter((q) => q.playerIndex !== p.playerIndex).map((q) => q.playerIndex)
+        p.basiliskExecutionTargetIndex = cand.length ? pickOne(cand, rng) : null
+        p.reveal.info.basiliskExecutionTargetIndex = p.basiliskExecutionTargetIndex
+      }
+      if (p.roleId === ROLE_IDS.BASILISK_PARASITE) {
+        const prefer = players.filter(
+          (q) => q.playerIndex !== p.playerIndex && q.roleId !== ROLE_IDS.BASILISK_HOLLOW,
+        )
+        const poolP = prefer.length ? prefer : players.filter((q) => q.playerIndex !== p.playerIndex)
+        p.basiliskParasiteHostIndex = poolP.length
+          ? pickOne(
+              poolP.map((q) => q.playerIndex),
+              rng,
+            )
+          : null
+        p.reveal.info.basiliskParasiteHostIndex = p.basiliskParasiteHostIndex
+      }
+    }
+  }
 
   const impostorNameTeamIndices = players
     .filter((p) => roleIsImpostorNameTeam(p.roleId))
@@ -1020,38 +1140,102 @@ export function buildReveals(roles, wordPack, rng = Math.random) {
     let wildcardNote = null
 
     switch (roleId) {
+      case ROLE_IDS.BASILISK_FRAGMENT: {
+        const sc = scrambleLetters(realPrimary, rng)
+        wordRows.push({ label: 'Scrambled truth (letters shuffled)', value: sc })
+        basiliskCardEcho?.set(p.playerIndex, [sc])
+        reveal.title = 'The Fragment'
+        reveal.blurb =
+          'You have the answer, but every letter is rearranged. You may look like a liar when you are not.'
+        break
+      }
+      case ROLE_IDS.BASILISK_HOLLOW: {
+        reveal.title = ''
+        reveal.blurb = ''
+        reveal.basiliskHollowVoid = true
+        basiliskCardEcho?.set(p.playerIndex, [])
+        break
+      }
+      case ROLE_IDS.BASILISK_FALSE_PROPHET: {
+        if (falseProphetFake) {
+          wordRows.push({ label: 'The true word', value: falseProphetFake })
+          wordRows.push({ label: 'The false trail (disregard)', value: realPrimary })
+          basiliskCardEcho?.set(p.playerIndex, [realPrimary, falseProphetFake])
+        } else {
+          wordRows.push({ label: 'The true word', value: realPrimary })
+          basiliskCardEcho?.set(p.playerIndex, [realPrimary])
+        }
+        reveal.title = 'Chosen One'
+        reveal.blurb =
+          'You are chosen. The first line is the sacred truth. The second is poison meant to confuse you — trust the first.'
+        p.postGame.roleRevealNote = 'Masked as Chosen One (true role: False Prophet)'
+        break
+      }
+      case ROLE_IDS.BASILISK_TRAITOR_CIVILIAN: {
+        wordRows.push({ label: 'Real word', value: realPrimary })
+        basiliskCardEcho?.set(p.playerIndex, [realPrimary])
+        reveal.title = 'Traitor Civilian'
+        reveal.blurb =
+          'You hold the truth like the faithful — but you win only if the Basilisk’s dominion wins.'
+        break
+      }
+      case ROLE_IDS.BASILISK_EXECUTIONER: {
+        wordRows.push({ label: 'Real word', value: realPrimary })
+        basiliskCardEcho?.set(p.playerIndex, [realPrimary])
+        reveal.title = 'The Executioner'
+        reveal.blurb =
+          'You have the truth and a mark (shown by stage name on this device). Win by convincing the table to vote them out, no matter their role.'
+        break
+      }
+      case ROLE_IDS.BASILISK_BOSS: {
+        basiliskCardEcho?.set(p.playerIndex, [])
+        reveal.title = 'The Basilisk'
+        reveal.blurb =
+          'You see every role and word. If anyone correctly names you as the Basilisk during discussion, you lose instantly.'
+        break
+      }
       case ROLE_IDS.CIVILIAN:
       case ROLE_IDS.JESTER:
       case ROLE_IDS.PRIME_JESTER:
       case ROLE_IDS.TRUE_JESTER:
         wordRows.push({ label: 'Real word', value: realPrimary })
         if (two) wordRows.push({ label: 'Second word', value: realSecondary })
+        if (basiliskInMix) basiliskCardEcho?.set(p.playerIndex, [realPrimary, ...(two ? [realSecondary] : [])])
         break
       case ROLE_IDS.THE_ASSIST:
         wordRows.push({ label: 'Real word', value: realPrimary })
         if (two) wordRows.push({ label: 'Second word', value: realSecondary })
         fellowImpostorIndices = impostorNameTeamIndices.filter((x) => x !== p.playerIndex)
         fellowListLabel = 'Fellow impostors'
+        if (basiliskInMix) basiliskCardEcho?.set(p.playerIndex, [realPrimary, ...(two ? [realSecondary] : [])])
         break
       case ROLE_IDS.HINT_IMPOSTOR:
         wordRows.push({ label: 'Clue word', value: wordPack.hintWord })
         if (two && secondClueWord) wordRows.push({ label: 'Second clue word', value: secondClueWord })
+        if (basiliskInMix) basiliskCardEcho?.set(p.playerIndex, [wordPack.hintWord, ...(two && secondClueWord ? [secondClueWord] : [])])
         break
       case ROLE_IDS.FAKE_IMPOSTOR:
         wordRows.push({ label: 'Real word', value: dedicatedFake })
         if (two && secondFakeForMaskedCivilian) {
           wordRows.push({ label: 'Second word', value: secondFakeForMaskedCivilian })
         }
+        if (basiliskInMix) basiliskCardEcho?.set(p.playerIndex, [dedicatedFake, ...(two && secondFakeForMaskedCivilian ? [secondFakeForMaskedCivilian] : [])].filter(Boolean))
         break
       case ROLE_IDS.FAKE_JESTER: {
         const fj = fakeJesterByIndex.get(p.playerIndex) ?? pickOne(fakes, rng)
         fakeJesterLineByIndex.set(p.playerIndex, fj)
         wordRows.push({ label: 'Your fake word', value: fj })
+        if (basiliskInMix) basiliskCardEcho?.set(p.playerIndex, [fj].filter(Boolean))
         break
       }
       case ROLE_IDS.FAKE_FAKE_IMPOSTOR:
-        wordRows.push({ label: 'Your Clue', value: realPrimary })
-        if (two) wordRows.push({ label: 'Your Clue', value: realSecondary })
+        wordRows.push({ label: 'Your Clue', value: wordPack.hintWord })
+        if (two && secondClueWord) wordRows.push({ label: 'Second clue word', value: secondClueWord })
+        if (basiliskInMix)
+          basiliskCardEcho?.set(p.playerIndex, [
+            wordPack.hintWord,
+            ...(two && secondClueWord ? [secondClueWord] : []),
+          ])
         break
       case ROLE_IDS.HALF_IMPOSTOR: {
         const useFirst = rng() < 0.5
@@ -1061,6 +1245,7 @@ export function buildReveals(roles, wordPack, rng = Math.random) {
           label: two ? 'Real word (you only know one)' : 'Real word',
           value: w,
         })
+        if (basiliskInMix) basiliskCardEcho?.set(p.playerIndex, [w].filter(Boolean))
         break
       }
       case ROLE_IDS.DETECTIVE:
@@ -1072,6 +1257,7 @@ export function buildReveals(roles, wordPack, rng = Math.random) {
             : 'Planted fake (from a Fake Impostor or Fake Jester)',
           value: detectiveFake,
         })
+        if (basiliskInMix) basiliskCardEcho?.set(p.playerIndex, [realPrimary, ...(two ? [realSecondary] : []), detectiveFake].filter(Boolean))
         break
       case ROLE_IDS.WILDCARD: {
         const nichePool = [...wordBank.medium, ...wordBank.hard].filter(
@@ -1084,21 +1270,26 @@ export function buildReveals(roles, wordPack, rng = Math.random) {
         p.reveal.wildcardWordBag = bag
         wildcardNote =
           'Your words are shuffled below — order is meaningless. The real answer is in the mix with only one or two decoys.'
+        if (basiliskInMix) basiliskCardEcho?.set(p.playerIndex, [...bag])
         break
       }
       case ROLE_IDS.KING_IMPOSTOR:
         p.reveal.kingFakeWordList = kingFakesListSorted
         fellowImpostorIndices = impostorNameTeamIndices.filter((x) => x !== p.playerIndex)
         fellowListLabel = 'Fellow impostors'
+        if (basiliskInMix) basiliskCardEcho?.set(p.playerIndex, [...(kingFakesListSorted ?? [])])
         break
       case ROLE_IDS.EYE_OF_CHAOS:
+        if (basiliskInMix) basiliskCardEcho?.set(p.playerIndex, [])
         break
       case ROLE_IDS.PRIME_IMPOSTOR:
         fellowImpostorIndices = impostorNameTeamIndices.filter((x) => x !== p.playerIndex)
         fellowListLabel = 'Fellow impostors'
+        if (basiliskInMix) basiliskCardEcho?.set(p.playerIndex, [])
         break
       case ROLE_IDS.ASPECT_YIN:
       case ROLE_IDS.ASPECT_YANG:
+        if (basiliskInMix) basiliskCardEcho?.set(p.playerIndex, [])
         break
       default:
         break
@@ -1122,6 +1313,9 @@ export function buildReveals(roles, wordPack, rng = Math.random) {
       kingFakeWords: roleId === ROLE_IDS.KING_IMPOSTOR ? kingFakesListSorted : null,
       eyeMasterList: null,
       wildcardNote,
+      basiliskOmniscience: null,
+      basiliskExecutionTargetIndex: p.basiliskExecutionTargetIndex ?? null,
+      basiliskParasiteHostIndex: p.basiliskParasiteHostIndex ?? null,
     }
     reveal.lines = []
 
@@ -1196,6 +1390,40 @@ export function buildReveals(roles, wordPack, rng = Math.random) {
       .join(' | ')
   }
 
+  if (basiliskInMix) {
+    // Parasite siphons the host's echo (if any).
+    for (const p of players) {
+      if (p.roleId !== ROLE_IDS.BASILISK_PARASITE) continue
+      const host = p.basiliskParasiteHostIndex
+      const echo = host ? basiliskCardEcho?.get(host) ?? [] : []
+      const siphoned = Array.isArray(echo) ? echo : []
+
+      const wordRows = siphoned.length
+        ? siphoned.map((v, i) => ({
+            label: i === 0 ? 'Siphoned from your host' : `Siphoned echo ${i + 1}`,
+            value: v,
+          }))
+        : [{ label: 'No signal from host', value: '—' }]
+
+      p.reveal.title = 'The Parasite'
+      p.reveal.blurb =
+        'You steal your host’s words. If they are eliminated, you fall with them. If they survive to the end, you win alone.'
+      p.reveal.info = { ...p.reveal.info, wordRows, basiliskParasiteHostIndex: host ?? null }
+      basiliskCardEcho?.set(p.playerIndex, [...siphoned])
+    }
+
+    // Boss sees all role + word echoes.
+    for (const p of players) {
+      if (p.roleId !== ROLE_IDS.BASILISK_BOSS) continue
+      const basiliskOmniscience = players.map((q) => ({
+        playerIndex: q.playerIndex,
+        roleTitle: BASILISK_DISPLAY_TITLE[q.roleId] ?? displayRoleTitle(q.roleId),
+        words: [...(basiliskCardEcho?.get(q.playerIndex) ?? [])],
+      }))
+      p.reveal.info = { ...p.reveal.info, basiliskOmniscience }
+    }
+  }
+
   return players
 }
 
@@ -1238,7 +1466,9 @@ function truthHeldWords(roleId, ctx) {
         ? `Believed real words: ${dedicatedFake} · ${secondFakeForFake}`
         : `Believed real word: ${dedicatedFake}`
     case ROLE_IDS.FAKE_FAKE_IMPOSTOR:
-      return two ? `Clues toward the real words: ${realPrimary} · ${realSecondary}` : `Clue toward the real word: ${realPrimary}`
+      return two && secondClueWord
+        ? `Clues toward the real words: ${hintWord} · ${secondClueWord}`
+        : `Clue toward the real word: ${hintWord}`
     case ROLE_IDS.FAKE_JESTER:
       return fakeJesterWord ?? '(fake word)'
     case ROLE_IDS.BLIND_JESTER:
@@ -1307,10 +1537,104 @@ export function createGameSession({
   wordNiche,
   modifiersEnabled = false,
   isBasiliskMode = false,
+  controlMode = 'generated',
+  roleCounts,
+  modifierCounts,
+  curseCounts,
   rng = Math.random,
 }) {
+  const overridden = controlMode === 'overridden'
+
+  const startAlert = {
+    firstPlayerIndex: Math.floor(rng() * playerCount) + 1,
+    direction: rng() < 0.5 ? 'clockwise' : 'counterclockwise',
+  }
+
   if (isBasiliskMode) {
+    if (overridden) {
+      const roles = []
+
+      // Allow user-driven counts; fill remaining players with a safe Basilisk filler.
+      for (const roleId of Object.keys(roleCounts ?? {})) {
+        const c = Number(roleCounts?.[roleId]) || 0
+        if (c > 0) {
+          for (let i = 0; i < c; i++) roles.push(roleId)
+        }
+      }
+
+      if (roles.length > playerCount) {
+        throw new Error('Role counters exceed player count.')
+      }
+
+      while (roles.length < playerCount) roles.push(ROLE_IDS.BASILISK_FRAGMENT)
+      shuffleInPlace(roles, rng)
+
+      const wordPack = prepareWordPackBasilisk(rng)
+      const players = buildBasiliskReveals(roles, wordPack, rng)
+      assignBasiliskCursesFromCounts(players, curseCounts ?? {}, rng)
+
+      return {
+        crazinessLevel: 4,
+        players,
+        wordPack,
+        startAlert,
+        flags: {
+          isBasiliskMode: true,
+          modifiersActive: true,
+          cursesActive: true,
+          hasJester: false,
+          hasTrueJester: false,
+          hasPrimeJester: false,
+          hasFakeImpostor: false,
+          showFakeImpostorWarning: false,
+          aspectInPlay: false,
+        },
+      }
+    }
+
     return createBasiliskSessionInternal({ playerCount, rng })
+  }
+
+  if (overridden) {
+    const roles = buildOverrideRoles(playerCount, roleCounts, crazinessLevel, hasTwoWords, rng)
+
+    const wordPack = prepareWordPack(wordNiche, hasTwoWords, rng)
+    const players = buildReveals(roles, wordPack, rng)
+    const anyCursesRequested = Boolean(
+      curseCounts && Object.values(curseCounts).some((v) => (Number(v) || 0) > 0),
+    )
+    if (anyCursesRequested) assignBasiliskCursesFromCounts(players, curseCounts ?? {}, rng)
+    assignLinguisticModifiersFromCounts(players, modifierCounts ?? {}, rng)
+
+    const hasFakeImpostor = roles.includes(ROLE_IDS.FAKE_IMPOSTOR)
+    const hasJester = roles.some((r) => GENERIC_JESTER_ROLES.has(r))
+    const hasTrueJester = roles.includes(ROLE_IDS.TRUE_JESTER)
+    const hasPrimeJester = roles.includes(ROLE_IDS.PRIME_JESTER)
+    const aspectInPlay = roles.some((r) => ASPECT_ALERT_ROLES.has(r))
+
+    return {
+      crazinessLevel,
+      players,
+      wordPack,
+      startAlert,
+      flags: {
+        hasJester,
+        hasTrueJester,
+        hasPrimeJester,
+        hasFakeImpostor,
+        showFakeImpostorWarning: hasFakeImpostor || crazinessLevel >= 2,
+        aspectInPlay,
+        modifiersActive:
+          Boolean(
+            Object.values(modifierCounts ?? {}).reduce(
+              (acc, v) => acc + (Number(v) || 0),
+              0,
+            ),
+          ) || anyCursesRequested,
+        cursesActive: anyCursesRequested,
+        isBasiliskMode: false,
+      },
+    }
   }
 
   const wordPack = prepareWordPack(wordNiche, hasTwoWords, rng)
@@ -1318,8 +1642,7 @@ export function createGameSession({
   const players = buildReveals(roles, wordPack, rng)
 
   for (const p of players) {
-    p.modifier =
-      modifiersEnabled && rng() < 0.4 ? createLinguisticModifier(rng) : null
+    p.modifier = modifiersEnabled && rng() < 0.4 ? createLinguisticModifier(rng) : null
   }
 
   const hasFakeImpostor = roles.includes(ROLE_IDS.FAKE_IMPOSTOR)
@@ -1335,6 +1658,7 @@ export function createGameSession({
     crazinessLevel,
     players,
     wordPack,
+    startAlert,
     flags: {
       hasJester,
       hasTrueJester,
@@ -1372,7 +1696,6 @@ const BASILISK_DISPLAY_TITLE = {
   [ROLE_IDS.BASILISK_HOLLOW]: 'The Hollow',
   [ROLE_IDS.BASILISK_PARASITE]: 'The Parasite',
   [ROLE_IDS.BASILISK_FALSE_PROPHET]: 'False Prophet',
-  [ROLE_IDS.BASILISK_ORACLE_SILENCE]: 'Oracle of Silence',
   [ROLE_IDS.BASILISK_TRAITOR_CIVILIAN]: 'Traitor Civilian',
   [ROLE_IDS.BASILISK_EXECUTIONER]: 'The Executioner',
   [ROLE_IDS.BASILISK_BOSS]: 'The Basilisk',
@@ -1385,7 +1708,6 @@ const BASILISK_WIN_LINE = {
     'Win alone if your host survives; you die if they are voted out.',
   [ROLE_IDS.BASILISK_FALSE_PROPHET]:
     'You were fed a reversed truth — win on the side your real word supports.',
-  [ROLE_IDS.BASILISK_ORACLE_SILENCE]: 'Win with the innocent majority using only blinks for yes/no.',
   [ROLE_IDS.BASILISK_TRAITOR_CIVILIAN]: 'Win only if the Basilisk’s dominion wins.',
   [ROLE_IDS.BASILISK_EXECUTIONER]: 'Win if the group votes out your marked target.',
   [ROLE_IDS.BASILISK_BOSS]:
@@ -1412,12 +1734,27 @@ const BASILISK_CURSES = [
     isCurse: true,
   },
   {
-    id: 'CURSE_BLINK',
-    label: 'Curse of the Blink',
-    rule: 'You may not speak. Answer yes/no questions with one blink (yes) or two blinks (no).',
+    id: 'CURSE_FORBIDDEN_LETTER',
+    label: 'Curse of the Forbidden Letter',
+    rule: 'You may not speak any word containing your forbidden letter.',
     isCurse: true,
   },
 ]
+
+const FORBIDDEN_LETTER_POOL = ['A', 'E', 'I', 'O', 'U', 'S', 'T', 'R', 'N']
+
+function materializeBasiliskCurse(curseObj, rng = Math.random) {
+  if (!curseObj) return null
+  if (curseObj.id !== 'CURSE_FORBIDDEN_LETTER') {
+    return { ...curseObj }
+  }
+  const letter = pickOne(FORBIDDEN_LETTER_POOL, rng)
+  return {
+    ...curseObj,
+    label: `${curseObj.label} (${letter})`,
+    rule: `Forbidden Letter: ${letter}. During discussion, you may not speak any word that contains “${letter}”.`,
+  }
+}
 
 export function assignRolesBasilisk(playerCount, rng = Math.random) {
   if (playerCount < 5) {
@@ -1432,7 +1769,6 @@ export function assignRolesBasilisk(playerCount, rng = Math.random) {
     ROLE_IDS.BASILISK_FRAGMENT,
     ROLE_IDS.BASILISK_HOLLOW,
     ROLE_IDS.BASILISK_FALSE_PROPHET,
-    ROLE_IDS.BASILISK_ORACLE_SILENCE,
     ROLE_IDS.BASILISK_TRAITOR_CIVILIAN,
   ]
   const extras = []
@@ -1456,16 +1792,44 @@ function prepareWordPackBasilisk(rng) {
 }
 
 function assignBasiliskCurses(players, rng) {
-  const noBlink = BASILISK_CURSES.filter((c) => c.id !== 'CURSE_BLINK')
   for (const p of players) {
-    if (p.roleId === ROLE_IDS.BASILISK_ORACLE_SILENCE) {
-      p.modifier = { ...BASILISK_CURSES.find((c) => c.id === 'CURSE_BLINK') }
-      continue
-    }
     if (rng() < 0.7) {
-      p.modifier = { ...pickOne(noBlink, rng) }
+      p.modifier = materializeBasiliskCurse(pickOne(BASILISK_CURSES, rng), rng)
     } else {
       p.modifier = null
+    }
+  }
+}
+
+function assignBasiliskCursesFromCounts(players, curseCounts, rng = Math.random) {
+  const getCurse = (id) => BASILISK_CURSES.find((c) => c.id === id)
+
+  const effective = {
+    CURSE_THIRD: Math.max(0, Number(curseCounts?.['CURSE_THIRD']) || 0),
+    CURSE_ECHO: Math.max(0, Number(curseCounts?.['CURSE_ECHO']) || 0),
+    CURSE_STATIC: Math.max(0, Number(curseCounts?.['CURSE_STATIC']) || 0),
+    CURSE_FORBIDDEN_LETTER: Math.max(0, Number(curseCounts?.['CURSE_FORBIDDEN_LETTER']) || 0),
+  }
+
+  // Remaining curse assignments beyond the oracle cards.
+  const remainingCounts = { ...effective }
+
+  const remainingPlayerIndices = players
+    .map((p, i) => (p.modifier == null ? i : -1))
+    .filter((i) => i >= 0)
+  shuffleInPlace(remainingPlayerIndices, rng)
+
+  const typesInOrder = ['CURSE_THIRD', 'CURSE_ECHO', 'CURSE_STATIC', 'CURSE_FORBIDDEN_LETTER']
+  let cursor = 0
+  for (const typeId of typesInOrder) {
+    const count = Math.max(0, remainingCounts[typeId] || 0)
+    const curseObj = getCurse(typeId)
+    if (!curseObj || count === 0) continue
+    for (let i = 0; i < count; i++) {
+      const playerIdx = remainingPlayerIndices[cursor]
+      if (playerIdx == null) return
+      players[playerIdx].modifier = materializeBasiliskCurse(curseObj, rng)
+      cursor++
     }
   }
 }
@@ -1563,14 +1927,6 @@ function buildBasiliskReveals(roles, wordPack, rng) {
         p.postGame.roleRevealNote = 'Masked as Chosen One (true role: False Prophet)'
         break
       }
-      case ROLE_IDS.BASILISK_ORACLE_SILENCE: {
-        wordRows = [{ label: 'Real word', value: realPrimary }]
-        cardEcho.set(p.playerIndex, [realPrimary])
-        reveal.title = 'Oracle of Silence'
-        reveal.blurb =
-          'You know the word but must stay silent. Use the Curse of the Blink: one blink = yes, two = no.'
-        break
-      }
       case ROLE_IDS.BASILISK_TRAITOR_CIVILIAN: {
         wordRows = [{ label: 'Real word', value: realPrimary }]
         cardEcho.set(p.playerIndex, [realPrimary])
@@ -1653,6 +2009,10 @@ function createBasiliskSessionInternal({ playerCount, rng }) {
     crazinessLevel: 4,
     players,
     wordPack,
+    startAlert: {
+      firstPlayerIndex: Math.floor(rng() * playerCount) + 1,
+      direction: rng() < 0.5 ? 'clockwise' : 'counterclockwise',
+    },
     flags: {
       isBasiliskMode: true,
       modifiersActive: true,

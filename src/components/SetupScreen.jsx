@@ -1,4 +1,6 @@
 import { motion } from 'framer-motion'
+import { useMemo, useState } from 'react'
+import { ROLE_IDS } from '../gameLogic'
 import { CircusButton } from './CircusButton'
 
 const MotionDiv = motion.div
@@ -8,6 +10,94 @@ const CRAZY_LABELS = {
   2: 'Normal',
   3: 'Wild',
   4: 'Chaos',
+}
+
+const MAX_PLAYERS = 64
+
+const NON_BASILISK_ROLE_ROWS = [
+  { id: ROLE_IDS.CIVILIAN, label: 'Civilian' },
+  { id: ROLE_IDS.STRAIGHT_IMPOSTOR, label: 'Straight Impostor' },
+  { id: ROLE_IDS.HINT_IMPOSTOR, label: 'Hint Impostor' },
+  { id: ROLE_IDS.FAKE_IMPOSTOR, label: 'Fake Impostor' },
+  { id: ROLE_IDS.HALF_IMPOSTOR, label: 'Half Impostor' },
+  { id: ROLE_IDS.JESTER, label: 'Jester' },
+  { id: ROLE_IDS.BLIND_JESTER, label: 'Blind Jester' },
+  { id: ROLE_IDS.FAKE_JESTER, label: 'Fake Jester' },
+  { id: ROLE_IDS.TRUE_JESTER, label: 'True Jester' },
+  { id: ROLE_IDS.PRIME_JESTER, label: 'Prime Jester' },
+  { id: ROLE_IDS.DETECTIVE, label: 'Detective' },
+  { id: ROLE_IDS.WILDCARD, label: 'Wildcard' },
+  { id: ROLE_IDS.PRIME_IMPOSTOR, label: 'Prime Impostor' },
+  { id: ROLE_IDS.KING_IMPOSTOR, label: 'King Impostor' },
+  { id: ROLE_IDS.FAKE_FAKE_IMPOSTOR, label: 'Hint Impostor (Fake Fake Impostor)' },
+  { id: ROLE_IDS.THE_ASSIST, label: 'The Assist' },
+  { id: ROLE_IDS.EYE_OF_CHAOS, label: 'Eye of Chaos' },
+  { id: ROLE_IDS.ASPECT_YIN, label: 'Aspect of Yin' },
+  { id: ROLE_IDS.ASPECT_YANG, label: 'Aspect of Yang' },
+]
+
+const BASILISK_ROLE_ROWS = [
+  { id: ROLE_IDS.BASILISK_BOSS, label: 'The Basilisk' },
+  { id: ROLE_IDS.BASILISK_EXECUTIONER, label: 'The Executioner' },
+  { id: ROLE_IDS.BASILISK_PARASITE, label: 'The Parasite' },
+  { id: ROLE_IDS.BASILISK_FRAGMENT, label: 'The Fragment' },
+  { id: ROLE_IDS.BASILISK_HOLLOW, label: 'The Hollow' },
+  { id: ROLE_IDS.BASILISK_FALSE_PROPHET, label: 'False Prophet (Chosen One mask)' },
+  { id: ROLE_IDS.BASILISK_TRAITOR_CIVILIAN, label: 'Traitor Civilian' },
+]
+
+const ALL_ROLE_ROWS = [...NON_BASILISK_ROLE_ROWS, ...BASILISK_ROLE_ROWS]
+
+const LINGUISTIC_MODIFIER_ROWS = [
+  { id: 'LETTER_LOCK', label: 'Letter Lock' },
+  { id: 'SYLLABLE_COUNT', label: 'Syllable Count' },
+  { id: 'AFFIX_RULE', label: 'Prefix/Suffix Requirement' },
+  { id: 'STRICT_WORD_COUNT', label: 'Strict Word Count' },
+]
+
+const BASILISK_CURSE_ROWS = [
+  { id: 'CURSE_THIRD', label: 'Curse of the Third' },
+  { id: 'CURSE_ECHO', label: 'Curse of the Echo' },
+  { id: 'CURSE_STATIC', label: 'Curse of the Static' },
+  { id: 'CURSE_FORBIDDEN_LETTER', label: 'Curse of the Forbidden Letter' },
+]
+
+function clampInt(n, min, max) {
+  const x = Number.isFinite(n) ? Math.floor(n) : min
+  return Math.max(min, Math.min(max, x))
+}
+
+function CounterRow({ label, value, onChange, disabledMinus = false, disabledPlus = false }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-1">
+      <span className="min-w-0 text-sm font-semibold text-white/85 leading-snug break-words pr-1">
+        {label}
+      </span>
+      <div className="grid grid-cols-[2.25rem_2.5rem_2.25rem] items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => onChange(Math.max(0, value - 1))}
+          disabled={disabledMinus || value <= 0}
+          className="h-9 w-9 rounded-xl border border-white/15 bg-black/30 text-white/90 font-black hover:bg-white/10 disabled:opacity-40"
+          aria-label={`Decrease ${label}`}
+        >
+          −
+        </button>
+        <span className="text-center tabular-nums font-[family-name:var(--font-display)] text-xl text-circus-cyan">
+          {value}
+        </span>
+        <button
+          type="button"
+          onClick={() => onChange(value + 1)}
+          disabled={disabledPlus}
+          className="h-9 w-9 rounded-xl border border-white/15 bg-black/30 text-white/90 font-black hover:bg-white/10 disabled:opacity-40"
+          aria-label={`Increase ${label}`}
+        >
+          +
+        </button>
+      </div>
+    </div>
+  )
 }
 
 export function SetupScreen({
@@ -25,6 +115,71 @@ export function SetupScreen({
   setIsBasiliskMode,
   onStart,
 }) {
+  const [advancedEnabled, setAdvancedEnabled] = useState(false)
+  const [roleCounts, setRoleCounts] = useState(() => Object.create(null))
+  const [basiliskRoleCounts, setBasiliskRoleCounts] = useState(() => Object.create(null))
+  const [modifierCounts, setModifierCounts] = useState(() => Object.create(null))
+  const [curseCounts, setCurseCounts] = useState(() => Object.create(null))
+
+  const minPlayers = isBasiliskMode ? 5 : 3
+  const safePlayerCount = clampInt(playerCount, minPlayers, MAX_PLAYERS)
+
+  const roleSum = useMemo(() => {
+    return ALL_ROLE_ROWS.reduce((acc, r) => {
+      const isB = BASILISK_ROLE_ROWS.some((x) => x.id === r.id)
+      const source = isB ? basiliskRoleCounts : roleCounts
+      return acc + (Number(source[r.id]) || 0)
+    }, 0)
+  }, [roleCounts, basiliskRoleCounts])
+
+  const modifierSum = useMemo(() => {
+    return [...LINGUISTIC_MODIFIER_ROWS, ...BASILISK_CURSE_ROWS].reduce((acc, r) => {
+      const isC = BASILISK_CURSE_ROWS.some((x) => x.id === r.id)
+      const source = isC ? curseCounts : modifierCounts
+      return acc + (Number(source[r.id]) || 0)
+    }, 0)
+  }, [modifierCounts, curseCounts])
+
+  const advancedErrors = useMemo(() => {
+    if (!advancedEnabled) return []
+
+    const errs = []
+    if (roleSum > safePlayerCount) errs.push('Role counts exceed player count.')
+    if (modifierSum > safePlayerCount) errs.push('Modifier counts exceed player count.')
+
+    {
+      const get = (id) => {
+        const isB = BASILISK_ROLE_ROWS.some((x) => x.id === id)
+        return Number((isB ? basiliskRoleCounts : roleCounts)[id]) || 0
+      }
+      if (get(ROLE_IDS.TRUE_JESTER) > 0 && get(ROLE_IDS.JESTER) === 0) {
+        errs.push('True Jester requires at least 1 Jester.')
+      }
+      if (get(ROLE_IDS.PRIME_JESTER) > 0 && get(ROLE_IDS.TRUE_JESTER) === 0) {
+        errs.push('Prime Jester requires at least 1 True Jester.')
+      }
+      const aspects = get(ROLE_IDS.ASPECT_YIN) + get(ROLE_IDS.ASPECT_YANG)
+      if (aspects > 0 && get(ROLE_IDS.JESTER) + get(ROLE_IDS.STRAIGHT_IMPOSTOR) === 0) {
+        errs.push('Aspect roles require at least 1 Jester or Straight Impostor (tether anchor).')
+      }
+      if (!hasTwoWords && get(ROLE_IDS.HALF_IMPOSTOR) > 0) {
+        errs.push('Half Impostor requires Two-word mode.')
+      }
+    }
+
+    return errs
+  }, [
+    advancedEnabled,
+    roleSum,
+    modifierSum,
+    safePlayerCount,
+    roleCounts,
+    basiliskRoleCounts,
+    hasTwoWords,
+  ])
+
+  const canStart = !advancedEnabled || advancedErrors.length === 0
+
   return (
     <MotionDiv
       initial={{ opacity: 0, y: 16 }}
@@ -90,15 +245,25 @@ export function SetupScreen({
           <div className="flex items-center gap-4">
             <input
               type="range"
-              min={isBasiliskMode ? 5 : 3}
-              max={16}
-              value={playerCount}
-              onChange={(e) => setPlayerCount(Number(e.target.value))}
+              min={minPlayers}
+              max={MAX_PLAYERS}
+              value={safePlayerCount}
+              onChange={(e) => setPlayerCount(clampInt(Number(e.target.value), minPlayers, MAX_PLAYERS))}
               className="flex-1 accent-circus-red h-3"
             />
-            <span className="font-[family-name:var(--font-display)] text-4xl text-circus-cyan tabular-nums w-12 text-right">
-              {playerCount}
-            </span>
+            <input
+              type="number"
+              min={minPlayers}
+              max={MAX_PLAYERS}
+              inputMode="numeric"
+              value={safePlayerCount}
+              onChange={(e) => {
+                const next = clampInt(Number(e.target.value), minPlayers, MAX_PLAYERS)
+                setPlayerCount(next)
+              }}
+              className="w-20 min-h-12 rounded-xl border-2 border-circus-cyan/40 bg-circus-ink px-3 text-circus-cyan font-[family-name:var(--font-display)] text-2xl tabular-nums text-right focus:outline-none focus:ring-2 focus:ring-circus-yellow"
+              aria-label="Player count"
+            />
           </div>
           {isBasiliskMode && (
             <p className="text-xs text-circus-cyan/80">Minimum 5 souls for the Basilisk.</p>
@@ -175,9 +340,126 @@ export function SetupScreen({
             </label>
           </>
         )}
+
+        <div className="pt-2 border-t border-white/10 space-y-4">
+          <label className="flex items-start gap-3 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={advancedEnabled}
+              onChange={(e) => setAdvancedEnabled(e.target.checked)}
+              className="mt-1 size-5 accent-circus-cyan rounded border-2 border-white/30"
+            />
+            <span>
+              <span className="font-bold text-circus-cyan block">Full control menu</span>
+              <span className="text-sm text-white/65">
+                Choose exact role and modifier counts with +/- counters.
+              </span>
+            </span>
+          </label>
+
+          {advancedEnabled && (
+            <div className="rounded-2xl border border-white/10 bg-black/30 p-4 space-y-4 overflow-hidden">
+              <div className="space-y-3">
+                <div className="space-y-2 min-w-0">
+                  <p className="text-xs font-bold uppercase tracking-widest text-circus-yellow">
+                    Roles{' '}
+                    {roleSum < safePlayerCount ? `(autofill +${safePlayerCount - roleSum})` : ''}
+                  </p>
+                  <div className="max-h-[18rem] overflow-y-auto pr-1 space-y-1">
+                    {ALL_ROLE_ROWS.map((r) => {
+                      const isB = BASILISK_ROLE_ROWS.some((x) => x.id === r.id)
+                      const source = isB ? basiliskRoleCounts : roleCounts
+                      const setSource = isB ? setBasiliskRoleCounts : setRoleCounts
+                      const value = Number(source[r.id]) || 0
+                      return (
+                        <CounterRow
+                          key={r.id}
+                          label={r.label}
+                          value={value}
+                          onChange={(next) =>
+                            setSource((prev) => ({
+                              ...prev,
+                              [r.id]: clampInt(next, 0, safePlayerCount),
+                            }))
+                          }
+                        />
+                      )
+                    })}
+                  </div>
+                  {!isBasiliskMode && (
+                    <p className="text-xs text-white/60">
+                      Basilisk roles can be mixed into normal games via this menu.
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2 min-w-0">
+                  <p className="text-xs font-bold uppercase tracking-widest text-circus-magenta">
+                    {isBasiliskMode ? 'Curses' : 'Modifiers'}{' '}
+                    {modifierSum < safePlayerCount
+                      ? `(autofill none +${safePlayerCount - modifierSum})`
+                      : ''}
+                  </p>
+                  <div className="max-h-[18rem] overflow-y-auto pr-1 space-y-1">
+                    {[...LINGUISTIC_MODIFIER_ROWS, ...BASILISK_CURSE_ROWS].map((m) => {
+                      const isC = BASILISK_CURSE_ROWS.some((x) => x.id === m.id)
+                      const source = isC ? curseCounts : modifierCounts
+                      const setSource = isC ? setCurseCounts : setModifierCounts
+                      const value = Number(source[m.id]) || 0
+                      return (
+                        <CounterRow
+                          key={m.id}
+                          label={m.label}
+                          value={value}
+                          onChange={(next) =>
+                            setSource((prev) => ({
+                              ...prev,
+                              [m.id]: clampInt(next, 0, safePlayerCount),
+                            }))
+                          }
+                        />
+                      )
+                    })}
+                  </div>
+                  {!isBasiliskMode && (
+                    <p className="text-xs text-white/60">
+                      Basilisk curses apply to Basilisk-role players, even in normal games.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {advancedErrors.length > 0 && (
+                <div className="rounded-xl border border-circus-red/40 bg-circus-red/10 p-3 space-y-1">
+                  <p className="text-xs font-black uppercase tracking-widest text-circus-red">
+                    Fix before starting
+                  </p>
+                  <ul className="text-sm text-white/80 list-disc pl-5 space-y-0.5">
+                    {advancedErrors.map((e) => (
+                      <li key={e}>{e}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </section>
 
-      <CircusButton onClick={onStart} variant="primary">
+      <CircusButton
+        onClick={() => {
+          if (!advancedEnabled) return onStart()
+          const payload = {
+            controlMode: 'overridden',
+            roleCounts: { ...roleCounts, ...basiliskRoleCounts },
+            modifierCounts,
+            curseCounts,
+          }
+          return onStart(payload)
+        }}
+        variant="primary"
+        disabled={!canStart}
+      >
         {isBasiliskMode ? 'COMMENCE' : 'Start game'}
       </CircusButton>
     </MotionDiv>

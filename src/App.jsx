@@ -24,7 +24,7 @@ export default function App() {
     return () => document.documentElement.classList.remove('theme-void')
   }, [isBasiliskMode])
 
-  const startGame = useCallback(() => {
+  const startGame = useCallback((control = null) => {
     const next = createGameSession({
       playerCount,
       crazinessLevel,
@@ -32,6 +32,7 @@ export default function App() {
       wordNiche,
       modifiersEnabled,
       isBasiliskMode,
+      ...(control && typeof control === 'object' ? control : null),
     })
     setSession(next)
     setCurrentIndex(0)
